@@ -250,7 +250,7 @@ export default function InsightsPage({ signedIn, signIn }: { signedIn: boolean; 
           <div className="form-columns">
             <label>
               Категория
-                <select name="category" aria-label="Категория">
+              <select name="category" aria-label="Категория">
                 <option value="bug">Ошибка</option>
                 <option value="feature">Предложение</option>
                 <option value="ux">Интерфейс</option>
@@ -259,7 +259,7 @@ export default function InsightsPage({ signedIn, signIn }: { signedIn: boolean; 
             </label>
             <label>
               Раздел
-                <select name="page" aria-label="Раздел">
+              <select name="page" aria-label="Раздел">
                 <option value="editor">Редактор</option>
                 <option value="library">Библиотека</option>
                 <option value="shared">Публичная ссылка</option>

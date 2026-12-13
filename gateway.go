@@ -109,7 +109,9 @@ func (a *App) serveFrontend(w http.ResponseWriter, r *http.Request) {
 	root := envString("FRONTEND_DIR", "frontend/dist")
 	path := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(filepath.Clean("/"+r.URL.Path), string(filepath.Separator))))
 	if stat, err := os.Stat(path); err == nil && !stat.IsDir() {
-		if strings.HasPrefix(r.URL.Path,"/assets/"){w.Header().Set("Cache-Control","public, max-age=31536000, immutable")}
+		if strings.HasPrefix(r.URL.Path, "/assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
 		http.ServeFile(w, r, path)
 		return
 	}

@@ -37,7 +37,7 @@ CI выполняет Go lint/race/coverage с PostgreSQL, React lint/tests/buil
 
 Delivery запускается после успешного CI только для push основной ветки этого репозитория. Он публикует образ GHCR с тегом SHA, затем передаёт один и тот же digest на staging и production. Развёртывание выполняется через SSH с закреплёнными known_hosts; секреты не помещаются в репозиторий. Перед обновлением создаётся дамп. `release.sh` проверяет Compose, readiness, smoke и metrics; ошибка возвращает прежний APP_IMAGE. `test-release.sh` проверяет успешный переход и откат на детерминированном Docker-адаптере, без имитации реального production-запуска.
 
-Для внешней доставки требуются GitHub Environments `staging`/`production`, SSH_HOST/SSH_USER/SSH_PRIVATE_KEY/SSH_KNOWN_HOSTS, необязательный SSH_PORT и готовый `/opt/markdown-notes/.env`. На сервере заранее настраивается доступ к registry и неинтерактивное выполнение Docker для deploy. Workflow готов к запуску после push; удалённая публикация и доставка без этих настроек не утверждаются выполненными.
+Первый CI в GitHub выявил ошибки запуска тестовой PostgreSQL, форматирования и проверки workflow. Исправления и результаты повторной локальной проверки описаны в [протоколе проверок](VALIDATION.md). Для внешней доставки требуются GitHub Environments `staging`/`production`, SSH_HOST/SSH_USER/SSH_PRIVATE_KEY/SSH_KNOWN_HOSTS, необязательный SSH_PORT и готовый `/opt/markdown-notes/.env`. На сервере заранее настраивается доступ к registry и неинтерактивное выполнение Docker для deploy.
 
 ## №28. Мониторинг и централизованные логи
 
