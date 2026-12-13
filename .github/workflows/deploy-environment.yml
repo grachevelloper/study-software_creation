@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 15
     environment: ${{ inputs.target }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.revision }}
       - name: Upload and deploy verified image
