@@ -28,7 +28,7 @@ jobs:
         env:
           REPOSITORY: ${{ github.repository }}
         run: echo "name=ghcr.io/${REPOSITORY,,}" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
       - name: Registry login
         env:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
