@@ -41,7 +41,7 @@ jobs:
       - run: make test
         env:
           TEST_DATABASE_URL: postgres://postgres:test-password@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/notes_test?sslmode=disable
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: go-coverage
           path: coverage.out
@@ -68,7 +68,7 @@ jobs:
       - run: npm audit --audit-level=high
       - run: node scripts/generate-openapi.mjs --check
         working-directory: .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: frontend-coverage
           path: frontend/coverage
@@ -134,14 +134,14 @@ jobs:
           docker compose -f compose.yaml -f compose.load.yaml up -d --wait --wait-timeout 180
           node scripts/load-test.mjs
           docker compose up -d --wait --wait-timeout 180
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: load-results
           path: .tools/load-results.json
           include-hidden-files: true
       - name: Database persistence, backup and restore checks
         run: bash deploy/verify-recovery.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: playwright-results
