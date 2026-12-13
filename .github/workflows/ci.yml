@@ -24,7 +24,7 @@ jobs:
           POSTGRES_DB: notes_test
         ports: ['5432/tcp']
         options: >-
-          --health-cmd "pg_isready -U postgres -d notes_test"
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d notes_test"
           --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@v6
@@ -138,6 +138,7 @@ jobs:
         with:
           name: load-results
           path: .tools/load-results.json
+          include-hidden-files: true
       - name: Database persistence, backup and restore checks
         run: bash deploy/verify-recovery.sh
       - uses: actions/upload-artifact@v4

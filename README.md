@@ -51,27 +51,51 @@ PowerShell использует `$env:DATABASE_URL='…'` и `$env:JWT_SECRET='�
 
 ## Тесты, линтеры и CI
 
+Из корня проекта установите зависимости фронтенда и запустите линтеры. Перед запуском добавьте каталог с Go-инструментами (`go env GOPATH` + `/bin` по умолчанию) в `PATH`.
+
+```bash
+go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+npm ci --prefix frontend
+make lint
+```
+
 ```bash
 # Только выделенная тестовая БД: тесты очищают auth.users каскадно.
 docker run -d --name notes-test-db -e POSTGRES_PASSWORD=test-password -e POSTGRES_DB=notes_test -p 127.0.0.1:15433:5432 postgres:16-alpine
+# Дождитесь сообщения «accepting connections».
+docker exec notes-test-db pg_isready -h 127.0.0.1 -U postgres -d notes_test
 export TEST_DATABASE_URL='postgres://postgres:test-password@127.0.0.1:15433/notes_test?sslmode=disable'
 make test
-make lint
+npm --prefix frontend run test:coverage
+npm --prefix frontend run build
+```
+
+Для браузерных тестов сначала запустите приложение через Docker Compose по инструкции выше. Playwright по умолчанию открывает `http://127.0.0.1:8080`.
+
+```bash
 cd frontend
-npm ci
-npm run test:coverage
-npm run build
 npx playwright install chromium firefox webkit
 npm run test:e2e
 ```
 
-`make test` запускает race detector и проверяет минимум **70%** покрытия серверной логики. Командные точки входа исключены из порога. Без `TEST_DATABASE_URL` интеграционные тесты пропускаются при прямом `go test`, а `make test` завершается ошибкой. В PowerShell используйте `go test '-coverprofile=coverage.out' . ./cmd/...`. Проверяются пакеты `. ./cmd/...`, чтобы не захватывать Go-исходники из `frontend/node_modules`.
+`make test` запускает проверку на гонки данных и требует минимум **70%** покрытия серверной логики. Командные точки входа исключены из порога. Без `TEST_DATABASE_URL` интеграционные тесты пропускаются при прямом `go test`, а `make test` завершается ошибкой. В PowerShell команды из `make test` можно запустить вручную:
 
-Проверка задержки чтения/записи на работающем стенде: `node scripts/check-performance.mjs` (25 запросов каждого вида; максимум 500 мс, порог можно задать через `LATENCY_LIMIT_MS`). Playwright запускает Chromium, Firefox и WebKit; `TEST_EDGE=1` добавляет установленный Microsoft Edge.
+```powershell
+go test -race '-coverpkg=markdown-notes,markdown-notes/internal/insights' '-coverprofile=coverage.out' . ./internal/... ./cmd/...
+if ($LASTEXITCODE -eq 0) { go run ./cmd/coverage -file coverage.out -min 70 }
+```
 
-Линтеры: golangci-lint **2.16.0** (`errcheck`, `govet`, `staticcheck`, `ineffassign`, `unused`), gofmt, ESLint с React Hooks, Prettier, ShellCheck и actionlint. Команды: `golangci-lint run . ./cmd/...`, `cd frontend && npm run lint && npm run format:check`.
+Playwright запускает Chromium, Firefox и WebKit. `TEST_EDGE=1` добавляет установленный Microsoft Edge.
 
-[GitHub Actions](.github/workflows/ci.yml) проверяет Go с PostgreSQL 16, React, инфраструктуру и полный контейнерный стек с Playwright и восстановлением дампа. Запуск — push в main/master, pull request и вручную. Пороги покрытия обязательны, отчёты сохраняются как artifacts. [Dependabot](.github/dependabot.yml) проверяет Go, npm, Docker и Actions. Workflow начнёт работать после отправки файлов в GitHub; branch protection настраивает владелец в Settings → Rules.
+На работающем стенде можно замерить задержку. Скрипт отправляет по 25 запросов чтения и записи. Порог `LATENCY_LIMIT_MS` по умолчанию равен 500 мс.
+
+```bash
+node scripts/check-performance.mjs
+```
+
+`make lint` проверяет форматирование Go через gofmt, запускает go vet, golangci-lint, ESLint и Prettier. В CI также запускаются ShellCheck для `deploy/*.sh` и actionlint для всех файлов в `.github/workflows/`.
+
+[GitHub Actions](.github/workflows/ci.yml) проверяет Go с PostgreSQL 16, React, инфраструктуру и полный контейнерный стек с Playwright и восстановлением дампа. CI запускается при push в main/master, при обновлении pull request и вручную. Результаты запусков и отчёты о покрытии доступны во вкладке Actions. Обязательные проверки для слияния настраиваются отдельно в Settings → Rules. [Dependabot](.github/dependabot.yml) проверяет обновления Go, npm, Docker и Actions.
 
 ## Доступ и сохранение
 
