@@ -1,0 +1,26 @@
+services:
+  app:
+    environment:
+      SECURE_COOKIES: 'true'
+  nginx:
+    depends_on:
+      tls-init:
+        condition: service_completed_successfully
+    ports: !override
+      - '127.0.0.1:${HTTPS_PORT:-8443}:8443'
+    volumes:
+      - ./deploy/nginx-https.conf:/etc/nginx/nginx.conf:ro
+      - tls_materials:/etc/nginx/tls:ro
+  tls-init:
+    image: alpine:3.23
+    command: [sh, -c, 'cp /source/server.crt /tls/server.crt && cp /source/server.key /tls/server.key && chmod 644 /tls/server.crt && chmod 600 /tls/server.key && chown 101:101 /tls/server.crt /tls/server.key']
+    volumes:
+      - ${TLS_CERT_DIR:?Set TLS_CERT_DIR}:/source:ro
+      - tls_materials:/tls
+    read_only: true
+    network_mode: none
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE]
+volumes:
+  tls_materials:

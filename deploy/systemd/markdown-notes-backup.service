@@ -1,0 +1,15 @@
+[Unit]
+Description=Verified PostgreSQL backup for Markdown Notes
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/markdown-notes
+EnvironmentFile=-/etc/markdown-notes-backup.env
+ExecStart=/bin/bash /opt/markdown-notes/deploy/backup.sh
+UMask=0077
+Nice=10
+NoNewPrivileges=true
+ProtectHome=read-only
+PrivateTmp=true

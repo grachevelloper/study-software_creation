@@ -1,0 +1,8 @@
+# Controlled capacity exercise only. Keep the normal policy on production.
+services:
+  app:
+    environment:
+      RATE_LIMIT_PER_MINUTE: '10000'
+  nginx:
+    volumes:
+      - ./deploy/nginx-load.conf:/etc/nginx/nginx.conf:ro

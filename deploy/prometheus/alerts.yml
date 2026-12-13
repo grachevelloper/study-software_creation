@@ -1,0 +1,29 @@
+groups:
+  - name: markdown-notes
+    rules:
+      - alert: MarkdownNotesUnavailable
+        expr: up{job="app"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Markdown Notes is unavailable through Nginx
+      - alert: RootDiskLowSpace
+        expr: node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} < 0.15
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Less than 15 percent of root disk space is available
+      - alert: MarkdownNotesDatabaseUnavailable
+        expr: markdown_notes_database_up == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: PostgreSQL is unavailable to the application
+      - alert: MarkdownNotesSlowRequests
+        expr: histogram_quantile(0.95, sum by(le) (rate(markdown_notes_request_duration_seconds_bucket[5m]))) > 0.5
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: Application p95 request latency is above 500ms

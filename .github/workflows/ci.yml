@@ -1,0 +1,154 @@
+name: CI
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Go lint and PostgreSQL tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test-password
+          POSTGRES_DB: notes_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd 'pg_isready -U postgres -d notes_test'
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:test-password@127.0.0.1:5432/notes_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+          cache: true
+      - name: Check formatting
+        run: test -z "$(gofmt -l *.go internal/*/*.go cmd/*/*.go)"
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16.0
+          args: . ./internal/... ./cmd/...
+      - run: make test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: go-coverage
+          path: coverage.out
+
+  frontend:
+    name: React lint, tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run test:coverage
+      - run: npm run build
+      - run: npm audit --audit-level=high
+      - run: node scripts/generate-openapi.mjs --check
+        working-directory: .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontend-coverage
+          path: frontend/coverage
+
+  infrastructure:
+    name: Infrastructure checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+      - name: Validate GitHub Actions
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          actionlint .github/workflows/ci.yml
+      - name: Shell and Compose validation
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y shellcheck
+          shellcheck deploy/*.sh
+          bash deploy/test-release.sh
+          bash deploy/init-env.sh
+          docker compose config --quiet
+      - name: Prometheus configuration and alert tests
+        run: |
+          docker run --rm --entrypoint promtool -v "$PWD/deploy/prometheus:/etc/prometheus:ro" prom/prometheus:v3.5.0 check config /etc/prometheus/prometheus.yml
+          docker run --rm --entrypoint promtool -v "$PWD/deploy/prometheus:/etc/prometheus:ro" -w /etc/prometheus prom/prometheus:v3.5.0 test rules alerts.test.yml
+
+  integration:
+    name: Docker, browser and recovery checks
+    needs: [backend, frontend, infrastructure]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      COMPOSE_PROJECT_NAME: markdown-notes-ci
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: bash deploy/init-env.sh
+      - run: docker compose -f compose.yaml -f compose.monitoring.yaml up --build -d --wait --wait-timeout 180
+        env:
+          RATE_LIMIT_PER_MINUTE: '10000'
+      - name: Post-deploy metrics, dashboard and centralized logs
+        run: |
+          set -a
+          source .env
+          set +a
+          node scripts/check-observability.mjs
+      - run: docker compose exec -T app smoke http://nginx:8080
+      - run: npm ci && npx playwright install --with-deps chromium firefox webkit && npm run test:e2e
+        working-directory: frontend
+      - name: Check local read and write latency
+        run: node scripts/check-performance.mjs
+      - name: Concurrent load thresholds
+        run: |
+          docker compose -f compose.yaml -f compose.load.yaml up -d --wait --wait-timeout 180
+          node scripts/load-test.mjs
+          docker compose up -d --wait --wait-timeout 180
+      - uses: actions/upload-artifact@v4
+        with:
+          name: load-results
+          path: .tools/load-results.json
+      - name: Database persistence, backup and restore checks
+        run: bash deploy/verify-recovery.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-results
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+      - name: Container diagnostics
+        if: failure()
+        run: docker compose ps && docker compose logs --tail=80 app nginx
+      - name: Stop test stack
+        if: always()
+        run: docker compose -f compose.yaml -f compose.monitoring.yaml down -v

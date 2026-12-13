@@ -1,0 +1,34 @@
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{job="app"}'
+        values: '1 0 0 0 1 1'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: MarkdownNotesUnavailable
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: MarkdownNotesUnavailable
+        exp_alerts:
+          - exp_labels: {job: app, severity: critical}
+            exp_annotations: {summary: Markdown Notes is unavailable through Nginx}
+      - eval_time: 4m
+        alertname: MarkdownNotesUnavailable
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{mountpoint="/",fstype="ext4"}'
+        values: '10+0x10'
+      - series: 'node_filesystem_size_bytes{mountpoint="/",fstype="ext4"}'
+        values: '100+0x10'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: RootDiskLowSpace
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: RootDiskLowSpace
+        exp_alerts:
+          - exp_labels: {mountpoint: '/', fstype: ext4, severity: warning}
+            exp_annotations: {summary: Less than 15 percent of root disk space is available}

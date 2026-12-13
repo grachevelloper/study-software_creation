@@ -1,0 +1,56 @@
+name: Deploy environment
+on:
+  workflow_call:
+    inputs:
+      target: {required: true, type: string}
+      image: {required: true, type: string}
+      revision: {required: true, type: string}
+    secrets:
+      SSH_HOST: {required: true}
+      SSH_USER: {required: true}
+      SSH_PRIVATE_KEY: {required: true}
+      SSH_KNOWN_HOSTS: {required: true}
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.revision }}
+      - name: Upload and deploy verified image
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          SSH_PORT: ${{ vars.SSH_PORT || '22' }}
+          IMAGE: ${{ inputs.image }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          [[ $REVISION =~ ^[a-f0-9]{40}$ ]]
+          [[ $IMAGE =~ ^ghcr\.io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ ]]
+          umask 077
+          key=$(mktemp)
+          known_hosts=$(mktemp)
+          trap 'rm -f -- "$key" "$known_hosts"' EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$known_hosts"
+          tar -czf release.tar.gz compose*.yaml deploy
+          scp -P "$SSH_PORT" -i "$key" -o UserKnownHostsFile="$known_hosts" -o StrictHostKeyChecking=yes release.tar.gz "$SSH_USER@$SSH_HOST:/tmp/markdown-notes-release.tar.gz"
+          ssh -p "$SSH_PORT" -i "$key" -o UserKnownHostsFile="$known_hosts" -o StrictHostKeyChecking=yes "$SSH_USER@$SSH_HOST" bash -s -- "$IMAGE" <<'REMOTE'
+          set -euo pipefail
+          cd /opt/markdown-notes
+          umask 077
+          tar -czf /opt/markdown-notes/previous-config.tar.gz compose*.yaml deploy
+          tar -xzf /tmp/markdown-notes-release.tar.gz
+          if ! USE_SUDO=true bash deploy/release.sh "$1"; then
+            tar -xzf previous-config.tar.gz
+            sudo -n docker compose up -d --no-build --wait --wait-timeout 180
+            exit 1
+          fi
+          REMOTE
