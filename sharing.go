@@ -109,10 +109,10 @@ func (a *App) sharedNote(w http.ResponseWriter, r *http.Request) error {
 	if !expires.After(time.Now()) {
 		return fail(401, "Срок ссылки истёк")
 	}
-	if r.Method == "GET" {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		n.Role = "READER"
 		if kind == "WRITE" {
-			if userID, err := a.optionalUser(r); err != nil {
+			if userID, err := a.optionalUser(r, tx); err != nil {
 				return err
 			} else if userID != "" {
 				n.Role = "EDITOR"
@@ -127,7 +127,7 @@ func (a *App) sharedNote(w http.ResponseWriter, r *http.Request) error {
 	if kind != "WRITE" {
 		return fail(403, "Ссылка разрешает только чтение")
 	}
-	c, err := a.currentUser(r)
+	c, err := a.currentUserFrom(r, tx)
 	if err != nil {
 		return err
 	}

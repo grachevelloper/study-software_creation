@@ -4,7 +4,11 @@ import type { Note } from './types'
 
 export type Draft = { title: string; markdown: string; baseRevision?: number }
 export type SaveStatus = 'saved' | 'pending' | 'saving' | 'error' | 'conflict'
-export function useAutosave(note: Note, endpoint: string, draft: Draft) {
+export function draftStorageKey(userId: string, noteId: string) {
+  return `draft:${userId}:${noteId}`
+}
+
+export function useAutosave(note: Note, endpoint: string, draft: Draft, storageKey: string | undefined) {
   const restoredConflict =
     draft.baseRevision !== undefined &&
     draft.baseRevision !== note.revision &&
@@ -24,9 +28,19 @@ export function useAutosave(note: Note, endpoint: string, draft: Draft) {
   const inFlight = useRef(false)
   const mounted = useRef(true)
   const blocked = useRef(restoredConflict)
-  const storageKey = `draft:${note.id}`
+  const storedDraft = useRef<string | null>(null)
   const dirty =
     draft.title !== persisted.title || draft.markdown !== persisted.markdown || status === 'saving'
+
+  const clearStoredDraft = useCallback(() => {
+    if (!storageKey || storedDraft.current === null) return
+    try {
+      if (localStorage.getItem(storageKey) === storedDraft.current) localStorage.removeItem(storageKey)
+    } catch {
+      /* Storage access can be disabled. */
+    }
+    storedDraft.current = null
+  }, [storageKey])
   useEffect(() => {
     latest.current = draft
   }, [draft])
@@ -38,7 +52,8 @@ export function useAutosave(note: Note, endpoint: string, draft: Draft) {
   }, [])
   const save = useCallback(async () => {
     if (inFlight.current || blocked.current) return
-    const sent = { ...latest.current }
+    const { title, markdown } = latest.current
+    const sent = { title, markdown }
     if (sent.title === saved.current.title && sent.markdown === saved.current.markdown) return
     inFlight.current = true
     setStatus('saving')
@@ -52,7 +67,7 @@ export function useAutosave(note: Note, endpoint: string, draft: Draft) {
       setDisplayRevision(result.revision)
       const current = latest.current
       if (current.title === sent.title && current.markdown === sent.markdown) {
-        localStorage.removeItem(storageKey)
+        clearStoredDraft()
         setStatus('saved')
       } else {
         setStatus('pending')
@@ -66,20 +81,28 @@ export function useAutosave(note: Note, endpoint: string, draft: Draft) {
     } finally {
       inFlight.current = false
     }
-  }, [endpoint, storageKey])
+  }, [endpoint, clearStoredDraft])
   useEffect(() => {
-    if (!dirty) return
-    try {
-      localStorage.setItem(
-        storageKey,
-        JSON.stringify({
+    if (!dirty) {
+      clearStoredDraft()
+      if (!blocked.current) {
+        setStatus('saved')
+        setError('')
+      }
+      return
+    }
+    if (storageKey) {
+      try {
+        const value = JSON.stringify({
           title: draft.title,
           markdown: draft.markdown,
           baseRevision: blocked.current ? (draft.baseRevision ?? revision.current) : revision.current,
-        }),
-      )
-    } catch {
-      /* Editor remains available when storage is full. */
+        })
+        localStorage.setItem(storageKey, value)
+        storedDraft.current = value
+      } catch {
+        /* Editor remains available when storage is full. */
+      }
     }
     if (blocked.current) return
     setStatus((s) => (s === 'saving' ? s : 'pending'))
@@ -87,7 +110,7 @@ export function useAutosave(note: Note, endpoint: string, draft: Draft) {
       void save()
     }, 2000)
     return () => clearTimeout(timer)
-  }, [draft.title, draft.markdown, draft.baseRevision, dirty, storageKey, save, completed])
+  }, [draft.title, draft.markdown, draft.baseRevision, dirty, storageKey, save, completed, clearStoredDraft])
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => {
       if (

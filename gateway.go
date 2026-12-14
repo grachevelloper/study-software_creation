@@ -90,8 +90,8 @@ func (a *App) routes() http.Handler {
 					http.NotFound(w, r)
 					return
 				}
-				if r.Method != "GET" && r.Method != "PUT" && r.Method != "PATCH" {
-					w.Header().Set("Allow", "GET, PUT, PATCH")
+				if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodPut && r.Method != http.MethodPatch {
+					w.Header().Set("Allow", "GET, HEAD, PUT, PATCH")
 					w.WriteHeader(405)
 					return
 				}

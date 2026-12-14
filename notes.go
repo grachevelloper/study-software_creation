@@ -150,13 +150,13 @@ func (a *App) listNotes(w http.ResponseWriter, r *http.Request) error {
 	writeJSON(w, 200, map[string]any{"items": items})
 	return nil
 }
-func (a *App) optionalUser(r *http.Request) (string, error) {
+func (a *App) optionalUser(r *http.Request, q querier) (string, error) {
 	if r.Header.Get("Authorization") == "" {
 		if _, err := r.Cookie("access_token"); err != nil {
 			return "", nil
 		}
 	}
-	c, err := a.currentUser(r)
+	c, err := a.currentUserFrom(r, q)
 	var ae *apiError
 	if errors.As(err, &ae) && ae.status == 401 {
 		return "", nil
@@ -164,12 +164,12 @@ func (a *App) optionalUser(r *http.Request) (string, error) {
 	return c.Sub, err
 }
 func (a *App) noteEndpoint(w http.ResponseWriter, r *http.Request) error {
-	if r.Method == "GET" {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		n, err := loadNote(r.Context(), a.db, r.PathValue("id"), false)
 		if err != nil {
 			return err
 		}
-		id, err := a.optionalUser(r)
+		id, err := a.optionalUser(r, a.db)
 		if err != nil {
 			return err
 		}

@@ -38,6 +38,7 @@ services:
         condition: service_healthy
     restart: unless-stopped
     read_only: true
+    stop_grace_period: 15s
     tmpfs: [/tmp]
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]

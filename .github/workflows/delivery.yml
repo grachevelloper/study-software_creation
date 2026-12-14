@@ -43,6 +43,7 @@ jobs:
           provenance: true
   staging:
     needs: publish
+    if: vars.ENABLE_SSH_DEPLOY == 'true'
     uses: ./.github/workflows/deploy-environment.yml
     with:
       target: staging

@@ -24,7 +24,9 @@ func main() {
 	go app.cleanupLoop(ctx)
 	server := &http.Server{Addr: envString("HOST", "127.0.0.1") + ":" + envString("PORT", "8080"), Handler: app,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second}
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -37,4 +39,5 @@ func main() {
 		slog.Error("server failed", "error", err)
 		os.Exit(1)
 	}
+	<-stopped
 }

@@ -27,7 +27,7 @@ import {
 } from 'lucide-react'
 import { api, ApiError } from './api'
 import Markdown from './Markdown'
-import { useAutosave, type Draft } from './useAutosave'
+import { draftStorageKey, useAutosave, type Draft } from './useAutosave'
 import type { Editor, Note, Share, User, Version } from './types'
 import InsightsPage from './InsightsPage'
 import { useProductAnalytics } from './useProductAnalytics'
@@ -786,11 +786,12 @@ function NoteWorkspace({
   signIn: () => void
   reload: () => void
 }) {
-  const editable = note.role !== 'READER' && !!user
+  const storageKey = user && note.role !== 'READER' ? draftStorageKey(user.id, note.id) : undefined
+  const editable = storageKey !== undefined
   const [draft, setDraft] = useState<Draft>(() => {
-    if (editable) {
+    if (storageKey) {
       try {
-        const data = JSON.parse(localStorage.getItem(`draft:${note.id}`) ?? 'null') as Draft | null
+        const data = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as Draft | null
         if (data && typeof data.title === 'string' && typeof data.markdown === 'string') return data
       } catch {
         /* Invalid local drafts do not prevent opening a note. */
@@ -803,7 +804,7 @@ function NoteWorkspace({
   const [copied, setCopied] = useState(false)
   const [deleteConfirm, setDeleteConfirm] = useState(false)
   const [error, setError] = useState('')
-  const autosave = useAutosave(note, endpoint, draft)
+  const autosave = useAutosave(note, endpoint, draft, storageKey)
   const bytes = new TextEncoder().encode(draft.markdown).length
   const statusLabels = {
     saved: 'Сохранено',
@@ -916,7 +917,7 @@ function NoteWorkspace({
                     if (
                       confirm('Загрузить актуальную версию? Сначала скачайте свой черновик для сравнения.')
                     ) {
-                      localStorage.removeItem(`draft:${note.id}`)
+                      if (storageKey) localStorage.removeItem(storageKey)
                       reload()
                     }
                   }}
@@ -1031,7 +1032,7 @@ function NoteWorkspace({
             revision={autosave.revision}
             dirty={autosave.dirty}
             restored={() => {
-              localStorage.removeItem(`draft:${note.id}`)
+              if (storageKey) localStorage.removeItem(storageKey)
               setPanel('')
               reload()
             }}
@@ -1046,7 +1047,7 @@ function NoteWorkspace({
             onClick={async () => {
               try {
                 await api(`/notes/${note.id}`, 'DELETE', { confirm: true })
-                localStorage.removeItem(`draft:${note.id}`)
+                if (storageKey) localStorage.removeItem(storageKey)
                 back()
               } catch (e) {
                 setError(message(e))

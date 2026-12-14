@@ -25,6 +25,20 @@ powershell -ExecutionPolicy Bypass -File scripts/init-env.ps1
 
 Данные находятся в именованном томе `pgdata`. `docker compose down` сохраняет их; флаг `-v` удаляет том и данные. После изменения пароля в `.env` пароль существующей роли PostgreSQL нужно менять отдельно: init-скрипт выполняется только для пустого тома.
 
+### Локальный стенд на macOS с Colima
+
+Из корня проекта запустите отдельный профиль Colima. Если файла `.env` ещё нет, создайте его командой `bash deploy/init-env.sh`. Установите в нём `HTTP_PORT=18080`, чтобы использовать отдельный порт.
+
+```bash
+colima start --profile markdown-notes --activate=false --cpus 2 --memory 4 --disk 25
+docker --context colima-markdown-notes compose -p markdown-notes-local up --build -d --wait --wait-timeout 180
+docker --context colima-markdown-notes compose -p markdown-notes-local exec -T app smoke http://nginx:8080
+```
+
+Откройте **http://127.0.0.1:18080**. Чтобы применить изменения из рабочей копии, повторите команду `up --build`. Остановить контейнеры с сохранением данных можно командой `docker --context colima-markdown-notes compose -p markdown-notes-local down`.
+
+После успешного CI для пуша в `main` или `master` [Delivery](.github/workflows/delivery.yml) публикует Docker-образ. Развёртывание через SSH включается переменной репозитория `ENABLE_SSH_DEPLOY=true` и требует настроенных серверов и SSH-секретов. Для локального стенда эти настройки не нужны.
+
 ## Разработка
 
 Нужны Go **1.26.12**, Node.js **24** и отдельная PostgreSQL. Контейнерная БД на хост не публикуется. Для разработки:

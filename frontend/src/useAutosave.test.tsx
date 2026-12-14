@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError } from './api'
-import { useAutosave } from './useAutosave'
+import { draftStorageKey, useAutosave } from './useAutosave'
 import type { Note } from './types'
 vi.mock('./api', async () => {
   const actual = await vi.importActual<typeof import('./api')>('./api')
@@ -19,6 +19,7 @@ const note: Note = {
   updatedAt: '',
   expiredAt: '',
 }
+const storageKey = draftStorageKey('owner', note.id)
 const tick = async (ms: number) => {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms)
@@ -30,6 +31,35 @@ beforeEach(() => {
 })
 afterEach(() => vi.useRealTimers())
 describe('autosave', () => {
+  it('saves a restored draft without sending local metadata to the server', async () => {
+    const draft = { title: note.title, markdown: 'restored', baseRevision: note.revision }
+    vi.mocked(api).mockResolvedValue({ ...note, revision: 2, markdown: draft.markdown })
+    renderHook(() => useAutosave(note, '/notes/id', draft, storageKey))
+
+    await tick(2000)
+
+    expect(api).toHaveBeenCalledWith('/notes/id', 'PUT', {
+      title: note.title,
+      markdown: draft.markdown,
+      expectedRevision: note.revision,
+    })
+  })
+
+  it('clears the draft and status when the user reverts before saving', async () => {
+    const { result, rerender } = renderHook(
+      ({ markdown }) => useAutosave(note, '/notes/id', { title: note.title, markdown }, storageKey),
+      { initialProps: { markdown: 'temporary edit' } },
+    )
+    expect(localStorage.getItem(storageKey)).toContain('temporary edit')
+
+    rerender({ markdown: note.markdown })
+    await tick(2000)
+
+    expect(api).not.toHaveBeenCalled()
+    expect(localStorage.getItem(storageKey)).toBeNull()
+    expect(result.current.status).toBe('saved')
+  })
+
   it('retains a revert made while an earlier save is still in flight', async () => {
     let resolve!: (value: Note) => void
     vi.mocked(api).mockImplementationOnce(
@@ -39,36 +69,41 @@ describe('autosave', () => {
         }),
     )
     const { result, rerender, unmount } = renderHook(
-      ({ markdown }) => useAutosave(note, '/notes/id', { title: 'Title', markdown }),
+      ({ markdown }) => useAutosave(note, '/notes/id', { title: 'Title', markdown }, storageKey),
       { initialProps: { markdown: 'intermediate' } },
     )
     await tick(2000)
     rerender({ markdown: 'old' })
     expect(result.current.dirty).toBe(true)
-    expect(JSON.parse(localStorage.getItem('draft:id')!).markdown).toBe('old')
+    expect(JSON.parse(localStorage.getItem(storageKey)!).markdown).toBe('old')
     unmount()
     await act(async () => {
       resolve({ ...note, revision: 2 })
     })
-    expect(JSON.parse(localStorage.getItem('draft:id')!).markdown).toBe('old')
+    expect(JSON.parse(localStorage.getItem(storageKey)!).markdown).toBe('old')
   })
   it('does not silently overwrite a newer revision when restoring an old local draft', async () => {
     const { result } = renderHook(() =>
-      useAutosave({ ...note, revision: 3 }, '/notes/id', {
-        title: 'Title',
-        markdown: 'old local draft',
-        baseRevision: 1,
-      }),
+      useAutosave(
+        { ...note, revision: 3 },
+        '/notes/id',
+        {
+          title: 'Title',
+          markdown: 'old local draft',
+          baseRevision: 1,
+        },
+        storageKey,
+      ),
     )
     await tick(5000)
     expect(api).not.toHaveBeenCalled()
     expect(result.current.status).toBe('conflict')
-    expect(localStorage.getItem('draft:id')).toContain('"baseRevision":1')
+    expect(localStorage.getItem(storageKey)).toContain('"baseRevision":1')
   })
   it('debounces typing for two seconds and persists the new revision', async () => {
     vi.mocked(api).mockResolvedValue({ ...note, revision: 2 })
     const { result, rerender } = renderHook(
-      ({ markdown }) => useAutosave(note, '/notes/id', { title: 'Title', markdown }),
+      ({ markdown }) => useAutosave(note, '/notes/id', { title: 'Title', markdown }, storageKey),
       { initialProps: { markdown: 'old' } },
     )
     await tick(3000)
@@ -87,16 +122,18 @@ describe('autosave', () => {
     expect(result.current.status).toBe('saved')
     expect(result.current.revision).toBe(2)
     expect(result.current.dirty).toBe(false)
-    expect(localStorage.getItem('draft:id')).toBeNull()
+    expect(localStorage.getItem(storageKey)).toBeNull()
   })
   it('retains the draft offline and lets the user retry', async () => {
     vi.mocked(api)
       .mockRejectedValueOnce(new ApiError(0, 'offline'))
       .mockResolvedValueOnce({ ...note, revision: 2 })
-    const { result } = renderHook(() => useAutosave(note, '/notes/id', { title: 'Title', markdown: 'draft' }))
+    const { result } = renderHook(() =>
+      useAutosave(note, '/notes/id', { title: 'Title', markdown: 'draft' }, storageKey),
+    )
     await tick(2000)
     expect(result.current.status).toBe('error')
-    expect(localStorage.getItem('draft:id')).toContain('draft')
+    expect(localStorage.getItem(storageKey)).toContain('draft')
     await act(async () => {
       await result.current.save()
     })
@@ -105,7 +142,7 @@ describe('autosave', () => {
   it('blocks stale writes after 409 and keeps local content', async () => {
     vi.mocked(api).mockRejectedValue(new ApiError(409, 'conflict'))
     const { result, rerender } = renderHook(
-      ({ markdown }) => useAutosave(note, '/notes/id', { title: 'Title', markdown }),
+      ({ markdown }) => useAutosave(note, '/notes/id', { title: 'Title', markdown }, storageKey),
       { initialProps: { markdown: 'draft' } },
     )
     await tick(2000)
@@ -116,7 +153,7 @@ describe('autosave', () => {
       await result.current.save()
     })
     expect(api).toHaveBeenCalledTimes(1)
-    expect(localStorage.getItem('draft:id')).toContain('my final draft')
+    expect(localStorage.getItem(storageKey)).toContain('my final draft')
   })
   it('saves edits made during an in-flight request using the returned revision', async () => {
     let resolve!: (value: Note) => void
@@ -129,7 +166,7 @@ describe('autosave', () => {
       )
       .mockResolvedValueOnce({ ...note, revision: 3 })
     const { result, rerender } = renderHook(
-      ({ markdown }) => useAutosave(note, '/notes/id', { title: 'Title', markdown }),
+      ({ markdown }) => useAutosave(note, '/notes/id', { title: 'Title', markdown }, storageKey),
       { initialProps: { markdown: 'first' } },
     )
     await tick(2000)
@@ -157,7 +194,7 @@ describe('autosave', () => {
         }),
     )
     const { unmount } = renderHook(() =>
-      useAutosave(note, '/notes/id', { title: 'Title', markdown: 'draft' }),
+      useAutosave(note, '/notes/id', { title: 'Title', markdown: 'draft' }, storageKey),
     )
     const event = new Event('beforeunload', { cancelable: true })
     window.dispatchEvent(event)
@@ -167,6 +204,6 @@ describe('autosave', () => {
     await act(async () => {
       resolve({ ...note, revision: 2 })
     })
-    expect(localStorage.getItem('draft:id')).toContain('draft')
+    expect(localStorage.getItem(storageKey)).toContain('draft')
   })
 })

@@ -47,6 +47,7 @@ test('registration, note creation, autosave, public preview and profile', async 
 })
 test('two tabs detect conflicts and preserve the local draft', async ({ page, context }) => {
   const { note } = await setup(context.request)
+  const { id: userId } = (await (await context.request.get('/api/users/me')).json()) as { id: string }
   await page.goto(`/notes/${note.id}`)
   await expect(page.getByLabel('Markdown-текст')).toHaveValue('# Исходный текст')
   const second = await context.newPage()
@@ -56,7 +57,7 @@ test('two tabs detect conflicts and preserve the local draft', async ({ page, co
   await page.getByLabel('Markdown-текст').fill('# Мой локальный черновик')
   await expect(page.getByRole('status')).toHaveText('Конфликт версий')
   await expect(page.getByLabel('Markdown-текст')).toHaveValue('# Мой локальный черновик')
-  expect(await page.evaluate((id) => localStorage.getItem(`draft:${id}`), note.id)).toContain(
+  expect(await page.evaluate((key) => localStorage.getItem(key), `draft:${userId}:${note.id}`)).toContain(
     'Мой локальный черновик',
   )
   const stored = (await (await context.request.get(`/api/notes/${note.id}`)).json()) as { markdown: string }
@@ -65,6 +66,31 @@ test('two tabs detect conflicts and preserve the local draft', async ({ page, co
   await page.reload()
   await expect(page.getByRole('status')).toHaveText('Конфликт версий')
   await expect(page.getByLabel('Markdown-текст')).toHaveValue('# Мой локальный черновик')
+})
+
+test('switching accounts preserves each editor’s own draft', async ({ page, context }) => {
+  const { note } = await setup(context.request)
+  const path = `/notes/${note.id}`
+  const collaborator = `editor${Date.now()}`
+  const credentials = { login: collaborator, password }
+  await context.request.post('/api/auth/register', { data: credentials })
+  await context.request.post(`/api${path}/editors`, { data: { login: collaborator } })
+  const ownerCookies = await context.cookies()
+  await page.goto(path)
+  const editor = page.getByLabel('Markdown-текст')
+  await page.route(`**/api${path}`, (route) =>
+    route.request().method() === 'PUT' ? route.abort() : route.continue(),
+  )
+  await editor.fill('# Черновик владельца')
+  await expect(page.getByRole('status')).toHaveText('Не сохранено')
+  await context.request.post('/api/auth/login', { data: credentials })
+  page.once('dialog', (dialog) => void dialog.accept())
+  await page.reload()
+  await expect(editor).toHaveValue('# Исходный текст')
+
+  await context.addCookies(ownerCookies)
+  await page.reload()
+  await expect(editor).toHaveValue('# Черновик владельца')
 })
 test('offline autosave can be retried without losing text', async ({ page, context }) => {
   const { note } = await setup(context.request)

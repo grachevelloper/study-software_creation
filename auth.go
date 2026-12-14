@@ -100,6 +100,10 @@ func (a *App) decodeAccess(token string) (claims, error) {
 	return c, nil
 }
 func (a *App) currentUser(r *http.Request) (claims, error) {
+	return a.currentUserFrom(r, a.db)
+}
+
+func (a *App) currentUserFrom(r *http.Request, q querier) (claims, error) {
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if token == "" {
 		if c, err := r.Cookie("access_token"); err == nil {
@@ -111,7 +115,7 @@ func (a *App) currentUser(r *http.Request) (claims, error) {
 		return claims{}, err
 	}
 	var exists bool
-	if err = a.db.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM sessions WHERE id=$1 AND user_id=$2 AND access_expires_at>now() AND refresh_expires_at>now())`, c.SID, c.Sub).Scan(&exists); err != nil {
+	if err = q.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM sessions WHERE id=$1 AND user_id=$2 AND access_expires_at>now() AND refresh_expires_at>now())`, c.SID, c.Sub).Scan(&exists); err != nil {
 		return claims{}, err
 	}
 	if !exists {
@@ -242,7 +246,7 @@ func (a *App) refresh(w http.ResponseWriter, r *http.Request) error {
 	// DELETE RETURNING serializes concurrent refreshes; old access is revoked atomically.
 	err = tx.QueryRowContext(r.Context(), `DELETE FROM sessions WHERE refresh_digest=$1 AND refresh_expires_at>now() RETURNING user_id`, tokenDigest(token)).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		a.clearSession(w)
+		// Another tab may already have set fresh cookies for this session.
 		return fail(401, "Refresh-сессия истекла или отозвана")
 	}
 	if err != nil {
@@ -261,10 +265,19 @@ func (a *App) refresh(w http.ResponseWriter, r *http.Request) error {
 }
 func (a *App) logout(w http.ResponseWriter, r *http.Request) error {
 	c, err := a.currentUser(r)
-	if err != nil {
-		return err
+	if err == nil {
+		_, err = a.db.ExecContext(r.Context(), `DELETE FROM sessions WHERE id=$1`, c.SID)
+	} else {
+		var ae *apiError
+		if !errors.As(err, &ae) || ae.status != http.StatusUnauthorized {
+			return err
+		}
+		err = nil
+		if cookie, cookieErr := r.Cookie("refresh_token"); cookieErr == nil {
+			_, err = a.db.ExecContext(r.Context(), `DELETE FROM sessions WHERE refresh_digest=$1`, tokenDigest(cookie.Value))
+		}
 	}
-	if _, err = a.db.ExecContext(r.Context(), `DELETE FROM sessions WHERE id=$1`, c.SID); err != nil {
+	if err != nil {
 		return err
 	}
 	a.clearSession(w)

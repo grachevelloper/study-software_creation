@@ -259,15 +259,19 @@ func TestHistorySessionsRestoreAndExpiry(t *testing.T) {
 
 func TestShareLinksRequireAuthAndCanBeRevoked(t *testing.T) {
 	a, s := testApp(t)
+	a.db.SetMaxOpenConns(1)
+	s.Client().Timeout = 5 * time.Second
 	_, owner, _ := account(t, s, "owner")
 	writerID, writer, _ := account(t, s, "writer")
 	n := create(t, s, owner)
 	base := "/api/notes/" + n["id"].(string)
+	request(t, s, "HEAD", base, nil, "", 200)
 	request(t, s, "POST", base+"/tokens", map[string]any{"type": "BAD"}, owner, 422)
 	request(t, s, "POST", base+"/tokens", map[string]any{"type": "READ", "expiresInMinutes": 0}, owner, 422)
 	read := request(t, s, "POST", base+"/tokens", map[string]any{"type": "READ", "expiresInMinutes": 60}, owner, 201)
 	readPath := "/api/notes/shared/" + read["token"].(string)
 	request(t, s, "GET", readPath, nil, "", 200)
+	request(t, s, "HEAD", readPath, nil, "", 200)
 	request(t, s, "PUT", readPath, updateBody(1, "denied"), writer, 403)
 	write := request(t, s, "POST", base+"/tokens", map[string]any{"type": "WRITE"}, owner, 201)
 	writePath := "/api/notes/shared/" + write["token"].(string)
@@ -339,6 +343,9 @@ func TestConcurrentWritesAndRefresh(t *testing.T) {
 			}
 			_, _ = io.Copy(io.Discard, res.Body)
 			_ = res.Body.Close()
+			if res.StatusCode == http.StatusUnauthorized && len(res.Cookies()) != 0 {
+				t.Error("rejected refresh must not replace cookies from another response")
+			}
 			statuses <- res.StatusCode
 		}()
 	}
@@ -384,6 +391,36 @@ func TestCookiesAccountDeletionAndHealth(t *testing.T) {
 	_ = res.Body.Close()
 	if res.StatusCode != 200 {
 		t.Fatal(res.StatusCode)
+	}
+	refreshCookie := ""
+	for _, cookie := range res.Cookies() {
+		if cookie.Name == "refresh_token" {
+			refreshCookie = cookie.Value
+		}
+	}
+	if refreshCookie == "" {
+		t.Fatal("refresh cookie missing")
+	}
+	jar.SetCookies(res.Request.URL, []*http.Cookie{{Name: "access_token", Path: "/", MaxAge: -1}})
+	res, err = client.Post(s.URL+"/api/auth/logout", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusNoContent || len(jar.Cookies(res.Request.URL)) != 0 {
+		t.Fatalf("logout without access cookie: got %d or cookies remain", res.StatusCode)
+	}
+	refreshBody, err := json.Marshal(map[string]string{"refreshToken": refreshCookie})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err = s.Client().Post(s.URL+"/api/auth/refresh", "application/json", bytes.NewReader(refreshBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("logged out refresh token: got %d", res.StatusCode)
 	}
 	request(t, s, "DELETE", "/api/users/me", map[string]any{"confirm": false, "password": "correct-password"}, token, 422)
 	request(t, s, "DELETE", "/api/users/me", map[string]any{"confirm": true, "password": "wrong"}, token, 401)
