@@ -16,7 +16,7 @@ COPY cmd ./cmd
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/markdown-notes . && \
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/smoke ./cmd/smoke
 
-FROM alpine:3.23
+FROM alpine:3.25
 RUN addgroup -g 10001 app && adduser -D -H -u 10001 -G app app
 WORKDIR /app
 ENV HOST=0.0.0.0 PORT=8080 FRONTEND_DIR=/app/frontend
